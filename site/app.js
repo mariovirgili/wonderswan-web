@@ -2,7 +2,8 @@
 /* Independent HTML5 frontend for three WonderSwan emulator cores compiled to
  * WebAssembly: Beetle WonderSwan (Mednafen) and Mesen 2 through a small
  * libretro host, and ares. All export the same small ws_* C API, so the page
- * can switch between them, keeping the running game. All game content stays
+ * can switch between them, keeping the running game. Mesen also runs Game Boy
+ * and Game Boy Color ROMs, with their own patch catalog. All game content stays
  * in this browser. No RetroArch runtime. */
 'use strict';
 const $=id=>document.getElementById(id);
@@ -17,7 +18,8 @@ let inFlight=false, lastVideo=null, msPerFrame=0, framesRun=0;
  * chosen and kept; the page sends it requests and draws what comes back. */
 const CORES={beetle:{label:'Mednafen',script:'./core.js',factory:'createWonderSwan'},ares:{label:'ares',script:'./core-ares.js',factory:'createAres'},mesen:{label:'Mesen',script:'./core-mesen.js',factory:'createMesen'}};
 /* Mesen also runs some other systems that need no BIOS, picked by the ROM's extension (passed to its
- * bridge as the content file's extension). Not advertised on the page. */
+ * bridge as the content file's extension). Game Boy and Game Boy Color are supported openly (file picker,
+ * translation patches from Gameboy_bps_repo); the others are not advertised on the page. */
 const OTHER_SYSTEMS={nes:'nes',sfc:'sfc',smc:'sfc',gb:'gb',gbc:'gbc',sms:'sms',gg:'gg',pce:'pce'};
 const systemOf=name=>OTHER_SYSTEMS[(/\.([^.]+)$/.exec(name||'')||[])[1]?.toLowerCase()]||'ws';
 let switchedFrom='';// the core chosen before a ROM of another system moved the page to Mesen
@@ -88,7 +90,7 @@ async function useCore(name){if(!CORES[name]||name===coreName||coreBusy){showCor
   core=next;coreName=name;showCore(name);applyOptions();
   if(current){try{await startRom(current.bytes,current.name,current.note);paused=wasPaused;$('pause').textContent=paused?'Resume':'Pause';}
    catch(e){console.warn(e);current=null;overlay.hidden=false;message(`${CORES[name].label} core ready. It could not run the previous game (${e.message}); choose a ROM.`);}}
-  else message(`${CORES[name].label} core ready. Choose a .ws, .wsc or .pc2 ROM, or a .zip / .7z containing one.`);}
+  else message(`${CORES[name].label} core ready. Choose a .ws, .wsc, .pc2, .gb or .gbc ROM, or a .zip / .7z containing one.`);}
  catch(e){console.error(e);message(`${CORES[name].label} core unavailable: ${e.message}`);showCore(coreName);if(!core)overlay.textContent='BUILD THE WASM CORE FIRST';paused=wasPaused;}
  finally{coreBusy=false;}}
 /* Mesen is the default (the fastest in the browser). Only a choice made in the picker is remembered
@@ -194,15 +196,15 @@ function pickRom(archiveName,roms){const dlg=$('rom-dialog'),list=$('rom-list');
 function showNotice(n){const box=$('notice');box.replaceChildren();box.hidden=!n;if(!n)return;
  box.append(`This ROM was made with ${n.made.variant} v${n.made.version}. ${n.newer.game||'The translation'} v${n.newer.version} is out: load the original ROM to apply it.`);
  if(/^https:\/\//.test(n.newer.page||'')){const a=document.createElement('a');a.href=n.newer.page;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Release page';box.append(' ',a);}}
-async function loadRom(file){if(!file||!core||coreBusy)return;showNotice(null);if(!/\.(ws|wsc|pc2|zip|7z)$/i.test(file.name)&&systemOf(file.name)==='ws'){message('Unsupported file type: choose a .ws, .wsc, .pc2, .zip or .7z file');return;}
+async function loadRom(file){if(!file||!core||coreBusy)return;showNotice(null);if(!/\.(ws|wsc|pc2|gb|gbc|zip|7z)$/i.test(file.name)&&systemOf(file.name)==='ws'){message('Unsupported file type: choose a .ws, .wsc, .pc2, .gb, .gbc, .zip or .7z file');return;}
  const wasPaused=paused;try{paused=true;clearInput();let bytes=new Uint8Array(await file.arrayBuffer());let name=file.name,patchNote='';
-  if(SwanArchive.isArchive(name)){message(`Opening ${name}…`);const roms=await SwanArchive.extractRoms(name,bytes);if(!roms.length)throw Error(`no .ws/.wsc/.pc2 ROM inside ${name}`);
+  if(SwanArchive.isArchive(name)){message(`Opening ${name}…`);const roms=await SwanArchive.extractRoms(name,bytes);if(!roms.length)throw Error(`no .ws/.wsc/.pc2/.gb/.gbc ROM inside ${name}`);
    const r=roms.length===1?roms[0]:await pickRom(name,roms);if(!r){paused=wasPaused;message('Cancelled');return;}bytes=r.bytes;name=r.name.split('/').pop();}
   original={bytes,name};
   const system=systemOf(name);
   if(system!=='ws'&&coreName!=='mesen'){switchedFrom=coreName;current=null;await useCore('mesen');if(coreName!=='mesen')throw Error('Mesen is not available');}
   else if(system==='ws'&&switchedFrom&&coreName==='mesen'){const back=switchedFrom;switchedFrom='';current=null;await useCore(back);}
-  if(system==='ws'&&pref('patches','1')==='1'&&typeof SwanPatches!=='undefined'){try{const r=await SwanPatches.offer(bytes,name,message);bytes=r.bytes;name=r.name;
+  if(pref('patches','1')==='1'&&typeof SwanPatches!=='undefined'&&SwanPatches.catalogFor(system)){try{const r=await SwanPatches.offer(bytes,name,message,system);bytes=r.bytes;name=r.name;
     if(r.patch)patchNote=` · patched with ${r.patch.variant}${r.patch.version?' v'+r.patch.version:''}`;
     else if(r.recognised)patchNote=` · recognised: ${r.recognised.game||''} ${r.recognised.variant}${r.recognised.version?' v'+r.recognised.version:''}`;
     showNotice(r.newer?{made:r.recognised,newer:r.newer}:null);}
@@ -268,7 +270,7 @@ const PAD_NAMES=['A / Cross','B / Circle','X / Square','Y / Triangle','LB / L1',
 const padName=i=>PAD_NAMES[i]||`Button ${i}`;
 const keysOf=a=>(keyBinds[a]||[]).filter((c,i,l)=>!(c==='ShiftRight'&&l.includes('ShiftLeft'))).map(keyName).join(' / ')||'—';
 function renderHelp(){const k=a=>keysOf(a),g=a=>(padBinds[a]||[]).map(padName).join(' / ')||'—',el=$('controls-help');el.replaceChildren();
- const rows=[['X pad',[4,7,5,6].map(k).join(' ')],['Y pad',[13,11,12,10].map(k).join(' ')],['Buttons',`A = ${k(8)} · B = ${k(0)}`],['Start',`${k(3)} · Rotate: ${k(2)}`],['Fast forward',`hold ${k('ff')}`],['Vertical games','the pads swap, turned with the screen: the X pad keys move (with the Y pad), the Y pad keys are the X1–X4 buttons'],['Quick save / load','F5 / F7 · slot: 1 / 2 / 3'],
+ const rows=[['X pad',[4,7,5,6].map(k).join(' ')],['Y pad',[13,11,12,10].map(k).join(' ')],['Buttons',`A = ${k(8)} · B = ${k(0)}`],['Start',`${k(3)} · Rotate: ${k(2)}`],['Fast forward',`hold ${k('ff')}`],['Vertical games','the pads swap, turned with the screen: the X pad keys move (with the Y pad), the Y pad keys are the X1–X4 buttons'],['Game Boy','A = A key · B = B key · Start = Start key · Select = Rotate key'],['Quick save / load','F5 / F7 · slot: 1 / 2 / 3'],
   ['Gamepad',`X pad: left stick or ${[4,7,5,6].map(g).join(', ')} · A: ${g(8)} · B: ${g(0)} · Start: ${g(3)} · Rotate: ${g(2)} · Y pad: ${[13,11,12,10].map(g).join(', ')} · fast forward: ${g('ff')}`]];
  rows.forEach(([t,v],i)=>{const b=document.createElement('b');b.textContent=t+':';el.append(b,' '+v);if(i<rows.length-1)el.append(document.createElement('br'));});}
 let capture=null;// {kind:'key'|'pad', action, stop}

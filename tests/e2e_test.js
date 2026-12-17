@@ -14,6 +14,7 @@ const zlib = require('zlib');
 
 const SITE = path.resolve(process.argv[2] || path.join(__dirname, '..', 'site'));
 const CATALOG = 'https://raw.githubusercontent.com/mariovirgili/WonderSwan_bps_repo/main/';
+const GB_CATALOG = 'https://raw.githubusercontent.com/mariovirgili/Gameboy_bps_repo/main/';
 
 // ---------------------------------------------------------------- test ROM
 // V30MZ code: colour mode, LCD on, then forever: read the three keypad rows into palette 0 colour 0
@@ -77,6 +78,18 @@ const OLD_PATCHED = { schema: 1, crc32: hex(crc32(OLD_ROM)), size: OLD_ROM.lengt
   { id: 'e2e0', game: 'E2E Test', variant: 'mario-translation', version: '0.8', language: 'en', format: 'bps', latest: false, superseded: true,
     source_crc32: LOOKUP.crc32, target_crc32: hex(crc32(OLD_ROM)), source: 'mariovirgili/WonderSwanColor-AI_Translation' }] };
 
+// A Game Boy ROM and its "translation" (another background palette), from the Game Boy catalog.
+const GB_ROM = Buffer.from(require('./other_systems.js').gb());
+const GB_PATCHED = Buffer.from(GB_ROM); GB_PATCHED[0x153] = 0xAA;
+const GB_BPS = makeBps(GB_ROM, GB_PATCHED);
+const GB_PATCH_URL = GB_CATALOG + 'patches/e2e/gb.bps';
+const GB_LOOKUP = {
+  schema: 1, crc32: hex(crc32(GB_ROM)), size: GB_ROM.length, names: ['E2E Game Boy Test'], produced_by: [],
+  patches: [{ id: 'gb01', game: 'E2E Game Boy Test', variant: 'gb-translation', version: '1.0', language: 'en', format: 'bps', latest: true,
+    platform: 'gb', url: GB_PATCH_URL, sha256: require('crypto').createHash('sha256').update(GB_BPS).digest('hex'), size: GB_BPS.length,
+    target_crc32: hex(crc32(GB_PATCHED)), source: 'mariovirgili/Gameboy-AI_Translation', page: 'https://github.com/mariovirgili/Gameboy-AI_Translation' }],
+};
+
 // ------------------------------------------------------------------ server
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json' };
 function serve() {
@@ -103,10 +116,10 @@ const check = (ok, msg) => { console.log(`${ok ? 'ok' : 'FAIL'} - ${msg}`); if (
   page.on('console', m => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) problems.push('console: ' + m.text()); });
   page.on('response', r => {
     const u = r.url();
-    if (r.status() >= 400 && !/\/favicon\.ico$/.test(u) && !(r.status() === 404 && u.startsWith(CATALOG + 'lookup/'))) problems.push(`HTTP ${r.status()} ${u}`);
+    if (r.status() >= 400 && !/\/favicon\.ico$/.test(u) && !(r.status() === 404 && (u.startsWith(CATALOG + 'lookup/') || u.startsWith(GB_CATALOG + 'lookup/')))) problems.push(`HTTP ${r.status()} ${u}`);
   });
   page.on('requestfailed', r => {  // an unread 404 body from the lookup is reported as ERR_ABORTED
-    if (!(r.url().startsWith(CATALOG + 'lookup/') && /ERR_ABORTED/.test(r.failure()?.errorText || ''))) problems.push(`request failed: ${r.url()} ${r.failure()?.errorText}`);
+    if (!((r.url().startsWith(CATALOG + 'lookup/') || r.url().startsWith(GB_CATALOG + 'lookup/')) && /ERR_ABORTED/.test(r.failure()?.errorText || ''))) problems.push(`request failed: ${r.url()} ${r.failure()?.errorText}`);
   });
   page.on('pageerror', e => problems.push('pageerror: ' + e.message));
   await page.addInitScript(() => document.addEventListener('securitypolicyviolation',
@@ -120,6 +133,13 @@ const check = (ok, msg) => { console.log(`${ok ? 'ok' : 'FAIL'} - ${msg}`); if (
     return route.fulfill({ status: 404, body: '' });
   });
   await page.route(PATCH_URL, route => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: BPS }));
+  let gbLookups = 0;
+  await page.route(GB_CATALOG + 'lookup/crc32/*.json', route => {
+    gbLookups++;
+    if (route.request().url().endsWith(`/${GB_LOOKUP.crc32}.json`)) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GB_LOOKUP) });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  await page.route(GB_PATCH_URL, route => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: GB_BPS }));
 
   await page.goto(base);
   await page.waitForFunction(() => /core ready/i.test(document.getElementById('status').textContent), null, { timeout: 60000 });
@@ -429,6 +449,22 @@ const check = (ok, msg) => { console.log(`${ok ? 'ok' : 'FAIL'} - ${msg}`); if (
   await page.waitForFunction(() => /^Loaded input-test\.wsc/.test(document.getElementById('status').textContent) && !coreBusy && info.saveSize === 8192, null, { timeout: 30000 });
   const backStatus = await page.textContent('#status');
   check(/battery save restored/.test(backStatus), `switching back to Mednafen keeps the running game and its battery save (${backStatus})`);
+
+  // Game Boy (supported openly): the file picker offers .gb / .gbc, a .gb ROM moves the page to Mesen and
+  // its patches come from the Game Boy catalog, applied on the fly.
+  const accept = await page.getAttribute('#rom', 'accept');
+  check(/\.gb(,|$)/.test(accept) && /\.gbc(,|$)/.test(accept), `the Load ROM dialog offers .gb and .gbc (${accept})`);
+  const lookupsBeforeGb = lookups;
+  await pick('test.gb', GB_ROM);
+  await page.waitForSelector('#patch-dialog[open]', { timeout: 30000 });
+  const gbDialog = await page.textContent('#patch-list');
+  check(/E2E Game Boy Test/.test(gbDialog) && /mariovirgili\/Gameboy-AI_Translation/.test(gbDialog), 'a Game Boy ROM gets the patches of the Game Boy catalog');
+  await page.click('#patch-apply');
+  await page.waitForFunction(() => /^Loaded test \[gb-translation\]\.gb · patched with gb-translation v1\.0/.test(document.getElementById('status').textContent) && !coreBusy, null, { timeout: 60000 });
+  await page.waitForTimeout(500);
+  const gs = await page.evaluate(() => ({ core: coreName, system: info.system, w: info.width, h: info.height }));
+  check(gs.core === 'mesen' && gs.system === 'gb' && gs.w === 160 && gs.h === 144 && gbLookups === 1 && lookups === lookupsBeforeGb,
+    `the patched Game Boy ROM runs on Mesen, looked up only in the Game Boy catalog (${JSON.stringify(gs)}, GB lookups ${gbLookups})`);
 
   // Other systems (not advertised): a NES ROM moves the page to Mesen without changing the chosen
   // emulator, its controller works, the picker keeps it on Mesen, and a WonderSwan ROM goes back.

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* Translation patches for the ROM being loaded.
  *
- * The ROM's CRC32 is looked up in mariovirgili/WonderSwan_bps_repo
- * (lookup/crc32/<CRC32>.json, refreshed daily by its crawler). If patches are
+ * The ROM's CRC32 is looked up in the patch catalog of its system:
+ * mariovirgili/WonderSwan_bps_repo for WonderSwan / WonderSwan Color ROMs,
+ * mariovirgili/Gameboy_bps_repo for Game Boy / Game Boy Color ROMs
+ * (lookup/crc32/<CRC32>.json, refreshed daily by their crawlers). If patches are
  * listed, the player picks one (newest first) or plays the original; the patch
  * is downloaded, checked against its SHA-256, applied in memory (BPS or IPS)
  * and the result is checked against the expected CRC32. Nothing is uploaded:
@@ -10,7 +12,15 @@
  */
 'use strict';
 const SwanPatches = (() => {
-  const REPO_BASE = 'https://raw.githubusercontent.com/mariovirgili/WonderSwan_bps_repo/main/';
+  // The catalog of each system (the system comes from the ROM's file extension, see app.js).
+  const CATALOGS = Object.freeze({
+    ws: 'https://raw.githubusercontent.com/mariovirgili/WonderSwan_bps_repo/main/',
+    gb: 'https://raw.githubusercontent.com/mariovirgili/Gameboy_bps_repo/main/',
+    gbc: 'https://raw.githubusercontent.com/mariovirgili/Gameboy_bps_repo/main/',
+  });
+  const REPO_BASE = CATALOGS.ws;
+  /** The catalog for a system, or null if there is none for it. */
+  const catalogFor = system => (Object.prototype.hasOwnProperty.call(CATALOGS, system) ? CATALOGS[system] : null);
   const CACHE_NAME = 'swanweb-patches-v1';
 
   // ---------------------------------------------------------------- CRC32
@@ -111,8 +121,8 @@ const SwanPatches = (() => {
   }
 
   // --------------------------------------------------------- repository I/O
-  async function lookup(crc) {
-    const r = await fetch(`${REPO_BASE}lookup/crc32/${hex(crc)}.json`, { cache: 'no-cache' });
+  async function lookup(crc, base = REPO_BASE) {
+    const r = await fetch(`${base}lookup/crc32/${hex(crc)}.json`, { cache: 'no-cache' });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(`patch index: HTTP ${r.status}`);
     return r.json();
@@ -123,9 +133,9 @@ const SwanPatches = (() => {
     return Array.from(new Uint8Array(h), x => x.toString(16).padStart(2, '0')).join('');
   }
 
-  async function download(entry) {
-    // Only patches stored in the catalog repository are ever fetched.
-    if (typeof entry.url !== 'string' || !entry.url.startsWith(REPO_BASE + 'patches/')) {
+  async function download(entry, base = REPO_BASE) {
+    // Only patches stored in the catalog repository the entry came from are ever fetched.
+    if (typeof entry.url !== 'string' || !entry.url.startsWith(base + 'patches/')) {
       throw new PatchError('The catalog points outside the patch repository');
     }
     let cache = null, cached = null;
@@ -209,10 +219,10 @@ const SwanPatches = (() => {
    * translation - same author, game and edition - if it is newer, looked up through the original
    * ROM's catalog entry. Null if none, or if the catalog cannot tell.
    */
-  async function newerVersion(made) {
+  async function newerVersion(made, base = REPO_BASE) {
     if (!made?.source_crc32 || !made.version) return null;
     let info;
-    try { info = await lookup(parseInt(made.source_crc32, 16)); } catch { return null; }
+    try { info = await lookup(parseInt(made.source_crc32, 16), base); } catch { return null; }
     const same = (info?.patches || []).filter(p => p.source === made.source && p.game === made.game
       && family(p.variant) === family(made.variant) && p.version && !p.requires_patched_rom);
     same.sort((a, b) => cmpVersion(b.version, a.version));
@@ -266,34 +276,36 @@ const SwanPatches = (() => {
   /**
    * Offer the patches known for `rom`. Resolves to {bytes, name, patch} for a
    * patched ROM, or {bytes: rom, name, patch: null} for the original.
-   * `status(text)` reports progress.
+   * `status(text)` reports progress; `system` ('ws', 'gb', 'gbc') picks the catalog.
    */
-  async function offer(rom, fileName, status) {
+  async function offer(rom, fileName, status, system = 'ws') {
     const crc = crc32(rom);
+    const base = catalogFor(system);
+    if (!base) return { bytes: rom, name: fileName, patch: null, crc };
     let info = null;
     try {
       status(`ROM CRC32 ${hex(crc)} · checking for translation patches…`);
-      info = await lookup(crc);
+      info = await lookup(crc, base);
     } catch (e) {
       console.warn('Patch lookup failed:', e);
       status('Patch catalog unreachable · loading the original ROM');
       return { bytes: rom, name: fileName, patch: null, crc };
     }
     const recognised = info?.produced_by?.[0];
-    const newer = recognised ? await newerVersion(recognised) : null;
+    const newer = recognised ? await newerVersion(recognised, base) : null;
     if (!info?.patches?.length) {
       return { bytes: rom, name: fileName, patch: null, crc, recognised, newer };
     }
     const entry = await choose(info, fileName);
     if (!entry) return { bytes: rom, name: fileName, patch: null, crc, recognised, newer };
     status(`Downloading ${entry.variant}…`);
-    const patchBytes = await download(entry);
+    const patchBytes = await download(entry, base);
     status(`Applying ${entry.variant}…`);
     const bytes = apply(rom, patchBytes, entry);
     const stem = fileName.replace(/\.[^.]+$/, ''), ext = (fileName.match(/\.[^.]+$/) || ['.wsc'])[0];
     return { bytes, name: `${stem} [${entry.variant}]${ext}`, patch: entry, crc, recognised };
   }
 
-  return { PREFERRED_OWNER, crc32, hex, applyBps, applyIps, apply, lookup, download, sortPatches, cmpVersion, offer, newerVersion, family, PatchError, REPO_BASE };
+  return { PREFERRED_OWNER, crc32, hex, applyBps, applyIps, apply, lookup, download, sortPatches, cmpVersion, offer, newerVersion, family, PatchError, REPO_BASE, CATALOGS, catalogFor };
 })();
 if (typeof module !== 'undefined') module.exports = SwanPatches;

@@ -1,8 +1,8 @@
 <p align="center"><img src="assets/logo.png" alt="WonderSwan Translation Project" width="700"></p>
 
-# WonderSwan AI/MTL Tester
+# WonderSwan & Game Boy AI/MTL Tester
 
-A WonderSwan / WonderSwan Color emulator that runs in the browser, made for **playing and testing AI and machine
+A WonderSwan / WonderSwan Color and Game Boy / Game Boy Color emulator that runs in the browser, made for **playing and testing AI and machine
 translations** of Japanese games. Load a ROM and the emulator looks it up in a catalog of translation patches; if
 there are any, it lists them and applies the one you pick **on the fly, in memory** — no patching tools, no patched
 files on disk.
@@ -17,9 +17,11 @@ leave your browser.
 
 ## Features
 
-- **Translation patches on load.** The ROM's CRC32 is checked against
+- **Translation patches on load.** The ROM's CRC32 is checked against the catalog of its system:
   [WonderSwan_bps_repo](https://github.com/mariovirgili/WonderSwan_bps_repo), a daily-updated mirror of the
-  `.bps` / `.ips` patches published by mariovirgili, PokemonGoDB and Gand46. Matching patches are listed by author
+  WonderSwan `.bps` / `.ips` patches published by mariovirgili, PokemonGoDB and Gand46, or
+  [Gameboy_bps_repo](https://github.com/mariovirgili/Gameboy_bps_repo), the same for the Game Boy and Game Boy Color
+  patches published by mariovirgili and PokemonGoDB. Matching patches are listed by author
   (mariovirgili first, then the others; each author separated by a thin bar) and by version, newest first, with
   language, format and a link to the release. The chosen patch is downloaded, verified and applied before the game
   starts. **Play original** (or Esc) skips it. Each patch's **release notes** can be opened in the window.
@@ -35,7 +37,10 @@ leave your browser.
   load, in three slots (1–3) kept in the browser per ROM and per emulator.
 - **Screen options.** With Mesen and ares, LCD colours and frame blending (an imitation of the real LCD, on by default
   in ares, off in Mesen) can be switched; integer scaling keeps every pixel the same size.
-- **ROMs in archives.** `.ws`, `.wsc`, `.pc2`, or the same inside `.zip` / `.7z` files. If an archive holds several
+- **Game Boy and Game Boy Color.** `.gb` and `.gbc` ROMs run on Mesen (the page moves to it by itself and goes back to
+  the chosen emulator for the next WonderSwan game). The WonderSwan A, B and Start keys are the Game Boy's; Rotate is
+  Select.
+- **ROMs in archives.** `.ws`, `.wsc`, `.pc2`, `.gb`, `.gbc`, or the same inside `.zip` / `.7z` files. If an archive holds several
   ROMs, you pick one.
 - **Smooth on 60 Hz screens.** Optional 60 Hz mode (on by default, Mednafen only) instead of the console's native
   75.47 Hz.
@@ -96,7 +101,7 @@ browser's storage (IndexedDB); clearing site data deletes them, so export the on
 
 ## How the patch lookup works
 
-`WonderSwan_bps_repo` publishes one small file per known ROM checksum: `lookup/crc32/<CRC32>.json` (404 means nothing
+`WonderSwan_bps_repo` and `Gameboy_bps_repo` publish one small file per known ROM checksum: `lookup/crc32/<CRC32>.json` (404 means nothing
 is known). It lists the patches that take that ROM as input and the ones that produce it. For the chosen patch the
 emulator:
 
@@ -247,7 +252,7 @@ compiled core is distributed under the license of the emulator it contains: `cor
 - **7-Zip** compiled to WebAssembly ([7z-wasm](https://github.com/use-strict/7z-wasm) by Alexandru Ciuca; 7-Zip by Igor
   Pavlov), GNU LGPL v2.1 + unRAR restriction, is shipped unmodified as a separate file for `.7z` support.
 - **Translation patches** are the work of their authors (mariovirgili, PokemonGoDB, Gand46) and are not part of this
-  project; they are downloaded from WonderSwan_bps_repo at run time. Please follow each author's terms: the AI
+  project; they are downloaded from WonderSwan_bps_repo and Gameboy_bps_repo at run time. Please follow each author's terms: the AI
   translation patches are shared for personal use and should not be uploaded to romhacking sites.
 
 Every build ships the complete corresponding source of what it distributes in `site/source/`, linked from the page
